@@ -1,4 +1,5 @@
-﻿using Spoleto.TrueApi.Edo.Models;
+﻿using Spoleto.TrueApi.Edo.Exceptions;
+using Spoleto.TrueApi.Edo.Models;
 using Spoleto.TrueApi.Edo.Models.Options;
 using Spoleto.TrueApi.Edo.Models.Upd;
 
@@ -208,6 +209,7 @@ namespace Spoleto.TrueApi.Edo.Providers
         /// <param name="document">Информация продавца.</param>
         /// <param name="isDraft">Загрузить без подписи как черновик, не отправляя получателю.</param>
         /// <returns>Идентификатор документа в «ЭДО Лайт» и отправленный файл.</returns>
+        /// <exception cref="EdoPostDocumentException">Ошибка подписи или загрузки сформированного файла: XML - в исключении.</exception>
         EdoPostDocumentResult PostUniversalTransferDocument(TrueApiEdoProviderOption settings, EdoSellerUniversalTransferDocument document, bool isDraft = false)
             => PostUniversalTransferDocumentAsync(settings, document, isDraft).GetAwaiter().GetResult();
 
@@ -223,6 +225,7 @@ namespace Spoleto.TrueApi.Edo.Providers
         /// <param name="document">Информация продавца.</param>
         /// <param name="isDraft">Загрузить без подписи как черновик, не отправляя получателю.</param>
         /// <returns>Идентификатор документа в «ЭДО Лайт» и отправленный файл.</returns>
+        /// <exception cref="EdoPostDocumentException">Ошибка подписи или загрузки сформированного файла: XML - в исключении.</exception>
         Task<EdoPostDocumentResult> PostUniversalTransferDocumentAsync(TrueApiEdoProviderOption settings, EdoSellerUniversalTransferDocument document, bool isDraft = false);
 
         /// <summary>
@@ -236,6 +239,7 @@ namespace Spoleto.TrueApi.Edo.Providers
         /// <param name="settings">Настройки провайдера.</param>
         /// <param name="document">Информация покупателя.</param>
         /// <returns>Идентификатор, который вернул «ЭДО Лайт», и отправленный файл.</returns>
+        /// <exception cref="EdoPostDocumentException">Ошибка подписи или загрузки сформированного файла: XML - в исключении.</exception>
         EdoPostDocumentResult ReceiptUniversalTransferDocument(TrueApiEdoProviderOption settings, EdoBuyerUniversalTransferDocument document)
             => ReceiptUniversalTransferDocumentAsync(settings, document).GetAwaiter().GetResult();
 
@@ -250,6 +254,7 @@ namespace Spoleto.TrueApi.Edo.Providers
         /// <param name="settings">Настройки провайдера.</param>
         /// <param name="document">Информация покупателя.</param>
         /// <returns>Идентификатор, который вернул «ЭДО Лайт», и отправленный файл.</returns>
+        /// <exception cref="EdoPostDocumentException">Ошибка подписи или загрузки сформированного файла: XML - в исключении.</exception>
         Task<EdoPostDocumentResult> ReceiptUniversalTransferDocumentAsync(TrueApiEdoProviderOption settings, EdoBuyerUniversalTransferDocument document);
     }
 }

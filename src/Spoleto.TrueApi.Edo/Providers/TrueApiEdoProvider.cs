@@ -276,21 +276,30 @@ namespace Spoleto.TrueApi.Edo.Providers
             var content = EdoUniversalTransferDocumentXmlHelper.CreateXml(document, fileId);
             var rawContent = EdoUniversalTransferDocumentXmlHelper.FileEncoding.GetBytes(content);
 
-            // Без подписи документ остаётся черновиком, с подписью сразу уходит получателю.
-            var signature = isDraft ? null : SignDetached(settings, rawContent);
-
-            var path = document.IsUPDi ? EdoOutgoingDocumentsPath + UpdiPath : EdoOutgoingDocumentsPath;
-            var uri = new Uri(UriHelper.UrlCombine(settings.ServiceUrl, path));
-
-            var result = await InvokeAsync<EdoIdResult>(settings, RestHttpMethod.Post, uri, CreateDocumentContent(fileId, rawContent, signature)).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(result?.Id))
+            string? id;
+            try
             {
-                throw new InvalidDataException($"«ЭДО Лайт» не вернул идентификатор загруженного файла {fileId}.");
+                // Без подписи документ остаётся черновиком, с подписью сразу уходит получателю.
+                var signature = isDraft ? null : SignDetached(settings, rawContent);
+
+                var path = document.IsUPDi ? EdoOutgoingDocumentsPath + UpdiPath : EdoOutgoingDocumentsPath;
+                var uri = new Uri(UriHelper.UrlCombine(settings.ServiceUrl, path));
+
+                var result = await InvokeAsync<EdoIdResult>(settings, RestHttpMethod.Post, uri, CreateDocumentContent(fileId, rawContent, signature)).ConfigureAwait(false);
+                id = result?.Id;
+                if (string.IsNullOrEmpty(id))
+                {
+                    throw new InvalidDataException($"«ЭДО Лайт» не вернул идентификатор загруженного файла {fileId}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new EdoPostDocumentException(fileId, content, rawContent, ex);
             }
 
             return new EdoPostDocumentResult
             {
-                Id = result.Id,
+                Id = id,
                 FileId = fileId,
                 Content = content,
                 RawContent = rawContent
@@ -310,19 +319,27 @@ namespace Spoleto.TrueApi.Edo.Providers
             var content = EdoUniversalTransferDocumentXmlHelper.CreateXml(document, sellerDocumentInfo, fileId);
             var rawContent = EdoUniversalTransferDocumentXmlHelper.FileEncoding.GetBytes(content);
 
-            // Титул покупателя загружается только с подписью: черновиков у него нет.
-            var signature = SignDetached(settings, rawContent);
-
-            var path = EdoIncomingDocumentsPath + (sellerDocumentInfo.IsUPDi ? UpdiTitlePath : UpdTitlePath);
-            var uri = new Uri(UriHelper.UrlCombine(settings.ServiceUrl, path));
-
-            var result = await InvokeAsync<EdoIdResult>(settings, RestHttpMethod.Post, uri, CreateDocumentContent(fileId, rawContent, signature, document.DocumentId)).ConfigureAwait(false);
-
-            // Описание метода 9.2.9 обещает event_id, а тестовый стенд 29.10.2026 вернул только id.
-            var id = result?.EventId ?? result?.Id;
-            if (string.IsNullOrEmpty(id))
+            string? id;
+            try
             {
-                throw new InvalidDataException($"«ЭДО Лайт» не вернул идентификатор загруженного титула покупателя {fileId}.");
+                // Титул покупателя загружается только с подписью: черновиков у него нет.
+                var signature = SignDetached(settings, rawContent);
+
+                var path = EdoIncomingDocumentsPath + (sellerDocumentInfo.IsUPDi ? UpdiTitlePath : UpdTitlePath);
+                var uri = new Uri(UriHelper.UrlCombine(settings.ServiceUrl, path));
+
+                var result = await InvokeAsync<EdoIdResult>(settings, RestHttpMethod.Post, uri, CreateDocumentContent(fileId, rawContent, signature, document.DocumentId)).ConfigureAwait(false);
+
+                // Описание метода 9.2.9 обещает event_id, а тестовый стенд 29.10.2026 вернул только id.
+                id = result?.EventId ?? result?.Id;
+                if (string.IsNullOrEmpty(id))
+                {
+                    throw new InvalidDataException($"«ЭДО Лайт» не вернул идентификатор загруженного титула покупателя {fileId}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new EdoPostDocumentException(fileId, content, rawContent, ex);
             }
 
             return new EdoPostDocumentResult

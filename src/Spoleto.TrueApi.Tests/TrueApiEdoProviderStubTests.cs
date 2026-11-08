@@ -8,6 +8,7 @@ using Spoleto.TrueApi.Auth.Models;
 using Spoleto.TrueApi.Auth.Models.Options;
 using Spoleto.TrueApi.Auth.Providers;
 using Spoleto.TrueApi.Edo.Enums;
+using Spoleto.TrueApi.Edo.Exceptions;
 using Spoleto.TrueApi.Edo.Models;
 using Spoleto.TrueApi.Edo.Models.Options;
 using Spoleto.TrueApi.Edo.Models.Upd;
@@ -786,6 +787,50 @@ namespace Spoleto.TrueApi.Tests
             });
         }
 
+        /// <summary>
+        /// Файл, который не принял сервис, - в исключении: вызывающий код пишет его в журнал.
+        /// </summary>
+        [Test]
+        public void PostUniversalTransferDocument_ServiceError_ThrowsWithPostedFile()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(CreateResponse(HttpStatusCode.BadRequest, """{"error_message":"Файл не прошёл форматный контроль"}""", "application/json"));
+            using var edoProvider = new FakeSigningEdoProvider(new HttpClient(handler), new FakeTokenProvider(), SignatureBase64);
+
+            // Act
+            var ex = Assert.ThrowsAsync<EdoPostDocumentException>(() => edoProvider.PostUniversalTransferDocumentAsync(CreateSettings(), CreateUniversalTransferDocument()));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(ex!.Message, Is.EqualTo("Файл не прошёл форматный контроль"));
+                Assert.That(ex.InnerException, Is.TypeOf<HttpRequestException>());
+                Assert.That(((HttpRequestException)ex.InnerException!).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+                Assert.That(ex.RawContent, Is.EqualTo(handler.Requests.Single().Parts![0].Content));
+                Assert.That(ex.RawContent, Is.EqualTo(Encoding.GetEncoding("windows-1251").GetBytes(ex.Content)));
+                Assert.That(XDocument.Parse(ex.Content).Root!.Attribute("ИдФайл")!.Value, Is.EqualTo(ex.FileId));
+            });
+        }
+
+        [Test]
+        public void PostUniversalTransferDocument_ResponseWithoutId_ThrowsWithPostedFile()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(CreateResponse(HttpStatusCode.OK, "{}", "application/json"));
+            using var edoProvider = new FakeSigningEdoProvider(new HttpClient(handler), new FakeTokenProvider(), SignatureBase64);
+
+            // Act
+            var ex = Assert.ThrowsAsync<EdoPostDocumentException>(() => edoProvider.PostUniversalTransferDocumentAsync(CreateSettings(), CreateUniversalTransferDocument(), isDraft: true));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(ex!.InnerException, Is.TypeOf<InvalidDataException>());
+                Assert.That(ex.Message, Does.Contain(ex.FileId));
+                Assert.That(ex.Content, Is.Not.Empty);
+            });
+        }
+
         // Описание метода 9.2.9 обещает event_id, а стенд возвращает id.
         [TestCase($$"""{"id":"{{EventId}}"}""")]
         [TestCase($$"""{"event_id":"{{EventId}}"}""")]
@@ -939,6 +984,28 @@ namespace Spoleto.TrueApi.Tests
                 Assert.That(ex!.Message, Does.Contain(SellerFileName).And.Contain("НаимДокОпр"));
                 Assert.That(handler.Requests, Has.Count.EqualTo(1));
                 Assert.That(edoProvider.SignedContents, Is.Empty);
+            });
+        }
+
+        [Test]
+        public void ReceiptUniversalTransferDocument_ServiceError_ThrowsWithPostedTitle()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(
+                CreateSellerArchiveResponse(CreateSellerXml(null), [0x30]),
+                CreateResponse(HttpStatusCode.UnprocessableEntity, """{"error_message":"Документ уже подписан"}""", "application/json"));
+            using var edoProvider = new FakeSigningEdoProvider(new HttpClient(handler), new FakeTokenProvider(), SignatureBase64);
+
+            // Act
+            var ex = Assert.ThrowsAsync<EdoPostDocumentException>(() => edoProvider.ReceiptUniversalTransferDocumentAsync(CreateSettings(), CreateBuyerUniversalTransferDocument()));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(ex!.Message, Is.EqualTo("Документ уже подписан"));
+                Assert.That(((HttpRequestException)ex.InnerException!).StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+                Assert.That(ex.RawContent, Is.EqualTo(handler.Requests[1].Parts![0].Content));
+                Assert.That(XDocument.Parse(ex.Content).Root!.Attribute("ИдФайл")!.Value, Is.EqualTo(ex.FileId));
             });
         }
 

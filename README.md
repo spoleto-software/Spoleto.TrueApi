@@ -45,6 +45,7 @@ var trueApiProvider = new TrueApiProvider();
 - Ошибка сервиса, в том числе 404, - `HttpRequestException` с кодом ответа в `StatusCode`. Текст - из ошибки в ответе (`error_message`, `errors` или `description`), а если её нет - тело ответа.
 - В `Data` исключения - `StatusCode`, `ReasonPhrase` и `RequestUri`. У Национального каталога `RequestUri` без строки запроса: в ней ключ API.
 - На 401 провайдер сбрасывает токен и повторяет запрос с новым один раз. Повторный 401 - исключение.
+- Отправка УПД и титула покупателя в «ЭДО Лайт»: если файл уже сформирован, а подпись или загрузка не удались, - `EdoPostDocumentException`. В нём файл (`FileId`, `Content`, `RawContent`), текст ошибки - из `InnerException`, там же исходное `HttpRequestException`. Ошибка до формирования файла - как есть.
 
 ### Токен СУЗ
 
