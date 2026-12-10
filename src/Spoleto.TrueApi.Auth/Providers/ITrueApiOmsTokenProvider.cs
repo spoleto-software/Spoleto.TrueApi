@@ -14,8 +14,18 @@ namespace Spoleto.TrueApi.Auth.Providers
         Task<OmsTokenModel> GetTokenAsync(TrueApiOmsTokenProviderOption settings);
 
         /// <summary>
-        /// Сбросить токен, например, когда СУЗ ответила 401: следующий вызов <see cref="GetTokenAsync"/> запросит новый.
+        /// Сбросить все токены: следующий вызов <see cref="GetTokenAsync"/> с любыми настройками запросит новый.
         /// </summary>
         void SetTokenExpired();
+
+        /// <summary>
+        /// Сбросить токен одних настроек, например, когда СУЗ ответила, что токен истёк: следующий вызов <see cref="GetTokenAsync"/>
+        /// с этими настройками запросит новый, токены других организаций остаются.
+        /// </summary>
+        /// <remarks>
+        /// Реализация по умолчанию сбрасывает все токены: так реализации, написанные до появления метода, работают без изменений.
+        /// </remarks>
+        /// <param name="settings">Настройки, с которыми получен токен.</param>
+        void SetTokenExpired(TrueApiOmsTokenProviderOption settings) => SetTokenExpired();
     }
 }

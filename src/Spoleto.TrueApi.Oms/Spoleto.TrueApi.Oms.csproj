@@ -1,0 +1,24 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <!-- Package info -->
+    <PropertyGroup>
+        <Title>Spoleto.TrueApi.Oms</Title>
+        <PackageId>Spoleto.TrueApi.Oms</PackageId>
+        <Description>Order Management Station (OMS) provider for CRPT: order, codes and signing; the OMS token comes from True API</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Spoleto.CIS.Cryptography" Version="2.7.21.955" />
+        <PackageReference Include="Spoleto.Common" Version="3.6.28.1701" />
+        <PackageReference Include="Spoleto.RestClient" Version="1.1.0" />
+        <ProjectReference Include="..\Spoleto.TrueApi.Auth\Spoleto.TrueApi.Auth.csproj" />
+    </ItemGroup>
+
+
+</Project>

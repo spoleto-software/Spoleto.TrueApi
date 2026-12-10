@@ -120,6 +120,152 @@ namespace Spoleto.TrueApi.Tests
             });
         }
 
+        private const string OtherOmsConnection = "22b2abc2-f2ee-22db-2a22-f22ac22222e2";
+
+        [Test]
+        public async Task GetToken_TwoOrganizations_EachTokenCached()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(CreateKeyResponse(1), CreateTokenResponse(1), CreateKeyResponse(2), CreateTokenResponse(2));
+            using var tokenProvider = new FakeSigningOmsTokenProvider(handler);
+
+            // Act
+            var first = await tokenProvider.GetTokenAsync(CreateSettings());
+            var other = await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+            var firstAgain = await tokenProvider.GetTokenAsync(CreateSettings());
+            var otherAgain = await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(new[] { first.Token, other.Token, firstAgain.Token, otherAgain.Token }, Is.EqualTo(new[] { "oms-1", "oms-2", "oms-1", "oms-2" }));
+                Assert.That(tokenProvider.SignedData, Has.Count.EqualTo(2), "Чередование организаций не требует новых подписей.");
+                Assert.That(handler.Requests, Has.Count.EqualTo(4));
+            });
+        }
+
+        [Test]
+        public async Task SetTokenExpiredForSettings_ResetsOnlyThatOrganization()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(
+                CreateKeyResponse(1), CreateTokenResponse(1),
+                CreateKeyResponse(2), CreateTokenResponse(2),
+                CreateKeyResponse(3), CreateTokenResponse(3));
+            using var tokenProvider = new FakeSigningOmsTokenProvider(handler);
+            await tokenProvider.GetTokenAsync(CreateSettings());
+            await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+
+            // Act
+            tokenProvider.SetTokenExpired(CreateSettings());
+            var renewed = await tokenProvider.GetTokenAsync(CreateSettings());
+            var other = await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(renewed.Token, Is.EqualTo("oms-3"));
+                Assert.That(other.Token, Is.EqualTo("oms-2"), "Токен другой организации остаётся.");
+                Assert.That(handler.Requests, Has.Count.EqualTo(6));
+            });
+        }
+
+        [Test]
+        public async Task SetTokenExpired_ResetsAllOrganizations()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(
+                CreateKeyResponse(1), CreateTokenResponse(1),
+                CreateKeyResponse(2), CreateTokenResponse(2),
+                CreateKeyResponse(3), CreateTokenResponse(3),
+                CreateKeyResponse(4), CreateTokenResponse(4));
+            using var tokenProvider = new FakeSigningOmsTokenProvider(handler);
+            await tokenProvider.GetTokenAsync(CreateSettings());
+            await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+
+            // Act
+            tokenProvider.SetTokenExpired();
+            var first = await tokenProvider.GetTokenAsync(CreateSettings());
+            var other = await tokenProvider.GetTokenAsync(CreateSettings(OtherOmsConnection));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(first.Token, Is.EqualTo("oms-3"));
+                Assert.That(other.Token, Is.EqualTo("oms-4"));
+            });
+        }
+
+        [Test]
+        public async Task GetToken_ParallelSameSettings_SignsOnce()
+        {
+            // Arrange
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new StubHttpMessageHandler(CreateKeyResponse(1), CreateTokenResponse(1)) { Gate = gate.Task };
+            using var tokenProvider = new FakeSigningOmsTokenProvider(handler);
+
+            // Act
+            var tasks = Enumerable.Range(0, 5).Select(_ => tokenProvider.GetTokenAsync(CreateSettings())).ToArray();
+            gate.SetResult();
+            var tokens = await Task.WhenAll(tasks);
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(tokens.Select(x => x.Token), Is.All.EqualTo("oms-1"));
+                Assert.That(tokenProvider.SignedData, Has.Count.EqualTo(1), "Параллельные запросы ждут первый токен, а не подписывают ключ сами.");
+                Assert.That(handler.Requests, Has.Count.EqualTo(2));
+            });
+        }
+
+        [Test]
+        public async Task AfterDispose_ThrowsEvenWithCachedToken()
+        {
+            // Arrange
+            var handler = new StubHttpMessageHandler(CreateKeyResponse(1), CreateTokenResponse(1));
+            var tokenProvider = new FakeSigningOmsTokenProvider(handler);
+            await tokenProvider.GetTokenAsync(CreateSettings());
+
+            // Act
+            tokenProvider.Dispose();
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.ThrowsAsync<ObjectDisposedException>(() => tokenProvider.GetTokenAsync(CreateSettings()), "Сохранённый токен после Dispose не отдаётся.");
+                Assert.Throws<ObjectDisposedException>(() => tokenProvider.SetTokenExpired());
+                Assert.Throws<ObjectDisposedException>(() => tokenProvider.SetTokenExpired(CreateSettings()));
+                Assert.That(handler.Requests, Has.Count.EqualTo(2), "После Dispose запросов нет.");
+            });
+
+            Assert.DoesNotThrow(tokenProvider.Dispose, "Повторный Dispose безопасен.");
+        }
+
+        [Test]
+        public void SetTokenExpiredForSettings_DefaultImplementation_ResetsAll()
+        {
+            // Arrange
+            var tokenProvider = new LegacyOmsTokenProvider();
+
+            // Act
+            ((ITrueApiOmsTokenProvider)tokenProvider).SetTokenExpired(CreateSettings());
+
+            // Assert
+            Assert.That(tokenProvider.ExpiredCount, Is.EqualTo(1), "Реализация, написанная до появления метода, сбрасывает все токены.");
+        }
+
+        /// <summary>
+        /// Реализация интерфейса без <see cref="ITrueApiOmsTokenProvider.SetTokenExpired(TrueApiOmsTokenProviderOption)"/>.
+        /// </summary>
+        private sealed class LegacyOmsTokenProvider : ITrueApiOmsTokenProvider
+        {
+            public int ExpiredCount { get; private set; }
+
+            public Task<Auth.Models.OmsTokenModel> GetTokenAsync(TrueApiOmsTokenProviderOption settings) => throw new NotSupportedException();
+
+            public void SetTokenExpired() => ExpiredCount++;
+        }
+
         [Test]
         public async Task GetToken_ServiceError_ThrowsServiceMessageAndKeepsNoToken()
         {
@@ -211,8 +357,18 @@ namespace Spoleto.TrueApi.Tests
 
             public List<StubRequest> Requests { get; } = [];
 
+            /// <summary>
+            /// Ответы задерживаются до завершения этой задачи: так параллельные запросы застают друг друга в работе.
+            /// </summary>
+            public Task? Gate { get; init; }
+
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
+                if (Gate != null)
+                {
+                    await Gate.WaitAsync(cancellationToken);
+                }
+
                 // Тело читаем здесь: после отправки клиент освобождает запрос вместе с телом.
                 var body = request.Content == null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
                 Requests.Add(new StubRequest(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body));

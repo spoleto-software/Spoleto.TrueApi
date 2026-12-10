@@ -1,4 +1,6 @@
-﻿using CIS.Cryptography;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using CIS.Cryptography;
 using Spoleto.RestClient;
 using Spoleto.TrueApi.Auth.Clients;
 using Spoleto.TrueApi.Auth.Extensions;
@@ -16,7 +18,8 @@ namespace Spoleto.TrueApi.Auth.Providers
     /// Это токен СУЗ, а не токен методов True API, поэтому провайдер отдельный от <see cref="TrueApiTokenProvider"/>.
     /// </para>
     /// <para>
-    /// Токен хранится, пока не истёк, и только для настроек, с которыми получен: с другими настройками запрашивается новый.
+    /// Токены хранятся отдельно для каждых настроек (адрес, сертификат, соединение, ИНН), пока не истекли. Поэтому одного
+    /// экземпляра хватает на все организации: настройки организации передаются в каждом вызове, держать провайдер на сертификат не нужно.
     /// Каждый новый токен - это подпись в КриптоПро.
     /// </para>
     /// </remarks>
@@ -38,9 +41,7 @@ namespace Spoleto.TrueApi.Auth.Providers
         // Запросы самого токена идут без токена: у клиента нет аутентификатора.
         private readonly TrueApiRestClient _restClient;
 
-        private OmsTokenModel? _token;
-        private TrueApiOmsTokenProviderOption? _tokenSettings;
-        private DateTime _tokenRefreshTime;
+        private readonly ConcurrentDictionary<TrueApiOmsTokenProviderOption, TokenEntry> _tokens = new();
 
         public TrueApiOmsTokenProvider() : this(new HttpClient(), true)
         {
@@ -62,6 +63,13 @@ namespace Spoleto.TrueApi.Auth.Providers
             if (disposing && !_disposed)
             {
                 _disposed = true;
+                foreach (var entry in _tokens.Values)
+                {
+                    entry.Lock.Dispose();
+                }
+
+                _tokens.Clear();
+
                 _restClient.Dispose();
                 if (_disposeHttpClient)
                 {
@@ -79,15 +87,68 @@ namespace Spoleto.TrueApi.Auth.Providers
 
         public async Task<OmsTokenModel> GetTokenAsync(TrueApiOmsTokenProviderOption settings)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentException.ThrowIfNullOrEmpty(settings.ServiceUrl, nameof(settings.ServiceUrl));
             ArgumentException.ThrowIfNullOrEmpty(settings.OmsConnection, nameof(settings.OmsConnection));
 
-            if (_token != null && settings == _tokenSettings && GetUtcNow() < _tokenRefreshTime)
+            var entry = _tokens.GetOrAdd(settings, _ => new TokenEntry());
+            if (TryGetValidToken(entry, out var cachedToken))
             {
-                return _token;
+                return cachedToken;
             }
 
+            await entry.Lock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                // Пока ждали, токен мог получить параллельный запрос с теми же настройками.
+                if (TryGetValidToken(entry, out cachedToken))
+                {
+                    return cachedToken;
+                }
+
+                var token = await RequestTokenAsync(settings).ConfigureAwait(false);
+                entry.Token = token;
+
+                return token.Token;
+            }
+            finally
+            {
+                entry.Lock.Release();
+            }
+        }
+
+        public void SetTokenExpired()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            foreach (var entry in _tokens.Values)
+            {
+                entry.Token = null;
+            }
+        }
+
+        public void SetTokenExpired(TrueApiOmsTokenProviderOption settings)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ArgumentNullException.ThrowIfNull(settings);
+
+            if (_tokens.TryGetValue(settings, out var entry))
+            {
+                entry.Token = null;
+            }
+        }
+
+        private bool TryGetValidToken(TokenEntry entry, [NotNullWhen(true)] out OmsTokenModel? token)
+        {
+            var cachedToken = entry.Token;
+            token = cachedToken != null && GetUtcNow() < cachedToken.RefreshTime ? cachedToken.Token : null;
+
+            return token != null;
+        }
+
+        private async Task<CachedToken> RequestTokenAsync(TrueApiOmsTokenProviderOption settings)
+        {
             // Срок считается от начала запроса: так токен заведомо не переживёт свой срок.
             var requestTime = GetUtcNow();
 
@@ -109,17 +170,7 @@ namespace Spoleto.TrueApi.Auth.Providers
                 throw new InvalidDataException($"True API не вернул токен СУЗ для соединения {settings.OmsConnection}{(string.IsNullOrEmpty(error) ? "." : $": {error}")}");
             }
 
-            _token = token;
-            _tokenSettings = settings;
-            _tokenRefreshTime = requestTime + TokenLifetime - RefreshMargin;
-
-            return _token;
-        }
-
-        public void SetTokenExpired()
-        {
-            _token = null;
-            _tokenSettings = null;
+            return new CachedToken(token, requestTime + TokenLifetime - RefreshMargin);
         }
 
         /// <summary>
@@ -134,5 +185,26 @@ namespace Spoleto.TrueApi.Auth.Providers
         /// Текущее время для срока токена. Тесты подменяют его, чтобы проверить срок без ожидания.
         /// </summary>
         protected virtual DateTime GetUtcNow() => DateTime.UtcNow;
+
+        /// <summary>
+        /// Токен и время, с которого его пора обновить. Неизменяемый: токен и срок читаются вместе одной ссылкой, без блокировки.
+        /// </summary>
+        private sealed record CachedToken(OmsTokenModel Token, DateTime RefreshTime);
+
+        /// <summary>
+        /// Токен одних настроек и блокировка, под которой он запрашивается.
+        /// </summary>
+        private sealed class TokenEntry
+        {
+            private volatile CachedToken? _token;
+
+            public SemaphoreSlim Lock { get; } = new(1, 1);
+
+            public CachedToken? Token
+            {
+                get => _token;
+                set => _token = value;
+            }
+        }
     }
 }
